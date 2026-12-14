@@ -2,22 +2,22 @@
 
 [English](README.md) · [简体中文](README-zh.md)
 
-A Rust rewrite of the C++ `uSFX` packer/self-extracting stub: a payload directory is
-compressed (optionally encrypted) and appended to the `rsfx` stub executable, producing
-a single self-extracting program. At run time the stub reads the package from its own
-tail and supports two launch modes:
+rSFX is a self-extracting launcher for Windows x64: a payload directory is compressed
+(optionally encrypted) and appended to the `rsfx` stub executable, producing a single
+self-extracting program. At run time the stub reads the package from its own tail and
+supports two launch modes:
 
 - `mode=runtime`: decompresses the payload into memory, **maps the entry PE manually
   and boots it from memory** - no payload file is written to disk;
 - `mode=staticfile`: extracts the payload to `%TEMP%\rSFX-<random>`, starts the entry
   program and removes the directory after a successful run.
 
-Differences from the C++ uSFX:
+Key features:
 
-1. **config.ini is integrated into the compressed tail**: there is no plaintext INI
-   block and no ASCII split markers. The original `config.ini` text is stored inside
-   the inner archive together with every payload file and compressed (and, when
-   enabled, AES-256-GCM encrypted) as one stream.
+1. **config.ini is integrated into the compressed tail**: the original `config.ini`
+   text is stored inside the inner archive together with every payload file and
+   compressed (and, when enabled, AES-256-GCM encrypted) as one stream; there is no
+   plaintext INI block.
 2. **Encryption/decryption**: authenticated AES-256-GCM with a PBKDF2-HMAC-SHA256 key
    (200,000 iterations, random salt). The password can be embedded in the package
    (XOR-masked with the per-package salt, decrypted automatically) or entered at run

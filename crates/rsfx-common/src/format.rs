@@ -17,7 +17,7 @@ pub const BLOB_HEADER_FIXED: usize = 8 + 2 + 2 + 4 + 16 + 12 + 32 + 8 + 8 + 8 + 
 pub const FLAG_ENCRYPTED: u16 = 0x0001;
 pub const FLAG_EMBED_PASSWORD: u16 = 0x0002;
 
-/// Exit codes shared by the stub and the packer (same spirit as uSFX).
+/// Exit codes shared by the stub and the packer.
 pub const EXIT_OK: i32 = 0;
 /// stub: bad package/config/args; packer: bad command line.
 pub const EXIT_INVALID_INPUT: i32 = 1;

@@ -2,17 +2,16 @@
 
 [English](README.md) · 简体中文
 
-参考 `E:\Code\cpp\uSFX` 用 Rust 重写的自解压引导程序：把一个目录打包压缩（可选加密）后追加到
-rsfx stub 可执行文件末尾，生成本身的单文件自解压程序。运行时 stub 从自身尾部读出包，
-支持两种引导方式：
+rSFX 是一款 Windows x64 自解压引导程序：把一个目录打包压缩（可选加密）后追加到 rsfx stub
+可执行文件末尾，生成单文件自解压程序。运行时 stub 从自身尾部读出包，支持两种引导方式：
 
 - `mode=runtime`：把 payload 解压到内存，**手工映射入口 PE 并从内存引导**，payload 不落盘；
 - `mode=staticfile`：把 payload 解包到 `%TEMP%\rSFX-<随机>` 临时目录，启动入口程序，成功退出后清理。
 
-与 C++ 版 uSFX 的主要调整：
+主要特性：
 
-1. **config.ini 集成进尾部压缩数据**：不再有明文 INI 配置块和 ASCII 分割标记；config.ini 原文
-   随所有文件一起放进内层归档，统一 DEFLATE 压缩（开启加密时一并 AES-256-GCM 加密）。
+1. **config.ini 集成进尾部压缩数据**：config.ini 原文随所有文件一起放进内层归档，统一
+   DEFLATE 压缩（开启加密时一并 AES-256-GCM 加密），不存在明文 INI 配置块。
 2. **支持加密解密**：AES-256-GCM 认证加密 + PBKDF2-HMAC-SHA256（20 万次迭代，随机盐）派生密钥；
    密码可嵌入包内（按包盐值混淆，自动解密）或运行时提示输入（也可 `-p` / `RSFX_PASSWORD`）。
 3. **支持内存引导**（`mode=runtime`）：见下文 "runtime 模式"。
