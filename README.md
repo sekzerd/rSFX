@@ -27,14 +27,23 @@ Differences from the C++ uSFX:
    40 bytes; the header also carries a CRC32 over the decompressed archive so even
    unencrypted packages reject corruption/tampering.
 
-Windows x64 only (the stub and its runtime loader handle PE32+ x64 EXEs only).
+Windows x64 only (the stubs and their runtime loader handle PE32+ x64 EXEs only).
+
+Two stub executables are built from the same runtime code:
+
+| Stub | Subsystem | Console window ("black box") |
+| --- | --- | --- |
+| `rsfx.exe` | `CONSOLE` | Hides its window by default when the package owns the console; a console shared with a terminal is never hidden. Full CLI/interactive-password support. |
+| `rsfx-gui.exe` | `WINDOWS` (GUI) | Windows never allocates a console for it at all — no black box, no flash, even before `main` runs. Select it with `rsfx-tool --gui`. |
+
+Packages made with either stub share the same format and launch semantics.
 
 ## Components
 
 | Component | Role | Output |
 | --- | --- | --- |
 | `crates/rsfx-tool` | Packer CLI: directory → archive → deflate → optional encrypt → append to stub | `target/release/rsfx-tool.exe` |
-| `crates/rsfx-stub` | Self-extracting stub: reads its own tail, decrypts/decompresses, extracts or maps in memory | `target/release/rsfx.exe` |
+| `crates/rsfx-stub` | Self-extracting stub library + two binaries: console stub and GUI-subsystem stub | `target/release/rsfx.exe`, `target/release/rsfx-gui.exe` |
 | `crates/rsfx-common` | Container format, INI config parser, archive builder/parser, AES-GCM/PBKDF2, CRC32 | library |
 
 Third-party crates: `flate2` (miniz_oxide, pure-Rust DEFLATE), `aes-gcm`, `pbkdf2`, `sha2`,
@@ -48,9 +57,9 @@ cd E:\Code\RS\rSFX
 cargo build --release
 ```
 
-Outputs land in `target/release/`: `rsfx-tool.exe` (packer) and `rsfx.exe` (stub). The
-packer looks for the stub next to itself, or use `--stub` / the `RSFX_STUB` environment
-variable.
+Outputs land in `target/release/`: `rsfx-tool.exe` (packer), `rsfx.exe` (console stub)
+and `rsfx-gui.exe` (Windows/GUI-subsystem stub). The packer looks for stubs next to
+itself, or use `--stub` / the `RSFX_STUB` environment variable.
 
 ## Packaging
 
@@ -70,6 +79,7 @@ rsfx-tool -c config.ini -dir ./payload -o test.exe
 | `-dir, --dir, -d <path>` | Directory to pack (recursive, relative paths kept) or a single file |
 | `-o, --output <exe>` | Output self-extracting executable (overwritten) |
 | `--stub <exe>` | rsfx stub to prepend (default: `RSFX_STUB` → sibling `rsfx.exe`) |
+| `--gui` | Use the Windows/GUI-subsystem stub `rsfx-gui.exe` (sibling of `rsfx-tool.exe`); cannot be combined with `--stub` |
 | `-p, --password <pw>` | Override `[crypto] password` from the config |
 | `--prompt` | Override to `prompt=true` (password not stored in the package) |
 | `--mode <runtime\|staticfile>` | Override `[app] mode` |
@@ -175,6 +185,28 @@ By default the stub hides its own console window (the "black box"):
   payload are simply invisible, and in staticfile mode the child process inherits the
   hidden console (a GUI payload needs no console at all).
 
+### rsfx-gui.exe (Windows/GUI subsystem)
+
+Build the package with `rsfx-tool --gui` to prepend `rsfx-gui.exe` instead. It is
+linked as `/SUBSYSTEM:WINDOWS`, so Windows never allocates a console for it — there is
+no window to hide and nothing flashes before `main` runs.
+
+- stdio: when launched from a terminal, it attaches to the parent console and keeps
+  existing redirected/piped handles, so CLI output, `--help`/`--version`, and piping
+  keep working. Without a terminal, invalid std handles are bound to NUL so output is
+  silently discarded and Rust's stdio never fails.
+- errors and passwords: with no visible console, fatal errors are reported in a native
+  message box (set `RSFX_NO_MESSAGEBOX=1` to suppress the box for automation and keep
+  the message on stderr instead). Prompt-mode passwords need `-p <password>` or
+  `RSFX_PASSWORD` when no terminal is attached.
+- `console = true` / `--console` calls `AllocConsole` and rebinds stdio, giving the
+  payload a real console window (useful for console payloads started by double-click).
+  With the default `console = false`: runtime-mode payload output is discarded, and in
+  staticfile mode console-subsystem children are created with `CREATE_NO_WINDOW` so
+  they do not pop a black box (GUI payloads show their own windows normally).
+- Packages built with `rsfx-gui.exe` are otherwise identical (same blob, `mode=runtime`
+  / `mode=staticfile`, encryption, CRC32, exit codes).
+
 ### staticfile mode
 
 1. Creates a unique `%TEMP%\rSFX-<8hex>` directory.
@@ -246,9 +278,10 @@ bash tests/e2e.sh
 `tests/e2e.sh` compiles `tests/fixture.rs` with `rustc` as the payload and covers:
 staticfile/runtime modes, argument forwarding, Unicode file names, threads and TLS,
 embedded and run-time passwords (`-p` / env / stdin), console window options
-(`console = true`, `--console`, `--no-console`), tampering and truncation detection,
-exit-code propagation, `--keep`, `.bat` entries, and the packer's rejection paths
-(52 assertions in total).
+(`console = true`, `--console`, `--no-console`), the GUI-subsystem stub
+(`rsfx-gui.exe` subsystem check, `--gui` packaging, runtime/staticfile/encrypted runs),
+tampering and truncation detection, exit-code propagation, `--keep`, `.bat` entries,
+and the packer's rejection paths (72 assertions in total).
 
 ## Layout
 
@@ -261,6 +294,6 @@ rSFX/
 ├── crates/
 │   ├── rsfx-common/src/{lib,format,config,crypto,archive}.rs
 │   ├── rsfx-tool/src/main.rs
-│   └── rsfx-stub/src/{main,pe,win}.rs
+│   └── rsfx-stub/src/{lib,main,gui,pe,win}.rs
 └── tests/{fixture.rs,e2e.sh}
 ```

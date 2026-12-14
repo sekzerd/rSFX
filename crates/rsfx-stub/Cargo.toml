@@ -4,9 +4,17 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[lib]
+name = "rsfx_stub"
+path = "src/lib.rs"
+
 [[bin]]
 name = "rsfx"
 path = "src/main.rs"
+
+[[bin]]
+name = "rsfx-gui"
+path = "src/gui.rs"
 
 [dependencies]
 rsfx-common = { path = "../rsfx-common" }
@@ -23,4 +31,6 @@ features = [
     "Win32_System_Diagnostics_Debug",
     "Win32_System_Environment",
     "Win32_UI_WindowsAndMessaging",
+    "Win32_Storage_FileSystem",
+    "Win32_Security",
 ]

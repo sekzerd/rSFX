@@ -33,6 +33,9 @@ Required:
 Options:
   --stub <exe>           rsfx stub to prepend (default: RSFX_STUB env, then rsfx.exe
                          next to rsfx-tool.exe)
+  --gui                  use the Windows/GUI-subsystem stub rsfx-gui.exe (next to
+                         rsfx-tool.exe): no console window is ever created, same
+                         package format and runtime behaviour
   -p, --password <pw>    override [crypto] password from config.ini
   --prompt               override [crypto] prompt=true (do not store the password)
   --mode <runtime|staticfile>
@@ -47,6 +50,7 @@ struct Options {
     dir: Option<PathBuf>,
     output: Option<PathBuf>,
     stub: Option<PathBuf>,
+    gui: bool,
     password: Option<String>,
     prompt: bool,
     mode: Option<LaunchMode>,
@@ -83,6 +87,7 @@ fn parse_args() -> Result<Option<Options>, String> {
         dir: None,
         output: None,
         stub: None,
+        gui: false,
         password: None,
         prompt: false,
         mode: None,
@@ -108,6 +113,7 @@ fn parse_args() -> Result<Option<Options>, String> {
             }
             "-q" | "--quiet" => o.quiet = true,
             "--prompt" => o.prompt = true,
+            "--gui" => o.gui = true,
             "-c" | "--config" => o.config = Some(PathBuf::from(next(arg)?)),
             "-dir" | "--dir" | "-d" => o.dir = Some(PathBuf::from(next(arg)?)),
             "-o" | "--output" => o.output = Some(PathBuf::from(next(arg)?)),
@@ -160,13 +166,30 @@ fn absolute(path: &Path) -> PathBuf {
     joined
 }
 
-fn find_stub(explicit: Option<&Path>) -> Result<PathBuf, String> {
+fn find_stub(explicit: Option<&Path>, want_gui: bool) -> Result<PathBuf, String> {
     if let Some(p) = explicit {
         let p = absolute(p);
         if p.is_file() {
             return Ok(p);
         }
         return Err(format!("stub not found: {}", p.display()));
+    }
+    let exe = std::env::current_exe().map_err(|e| format!("cannot locate rsfx-tool.exe: {e}"))?;
+    let exe_dir = exe.parent().map(|p| p.to_path_buf()).unwrap_or_default();
+    if want_gui {
+        let mut candidates = vec![exe_dir.join("rsfx-gui.exe")];
+        if let Some(up) = exe_dir.parent() {
+            candidates.push(up.join("rsfx-gui.exe"));
+        }
+        for c in &candidates {
+            if c.is_file() {
+                return Ok(c.clone());
+            }
+        }
+        return Err(format!(
+            "cannot find the GUI stub rsfx-gui.exe next to rsfx-tool.exe. Build the workspace \
+             (`cargo build --release`) or pass --stub <path>"
+        ));
     }
     if let Ok(env_stub) = std::env::var("RSFX_STUB") {
         if !env_stub.is_empty() {
@@ -177,16 +200,9 @@ fn find_stub(explicit: Option<&Path>) -> Result<PathBuf, String> {
             return Err(format!("RSFX_STUB points to a missing file: {}", p.display()));
         }
     }
-    let exe = std::env::current_exe().map_err(|e| format!("cannot locate rsfx-tool.exe: {e}"))?;
-    let mut candidates = Vec::new();
-    if let Some(dir) = exe.parent() {
-        candidates.push(dir.join("rsfx.exe"));
-        candidates.push(dir.join("rsfx-stub.exe"));
-        // when run through `cargo run -p rsfx-tool`, the stub lives beside us;
-        // when run from somewhere else, also look in the workspace target dirs
-        if let Some(up) = dir.parent() {
-            candidates.push(up.join("rsfx.exe"));
-        }
+    let mut candidates = vec![exe_dir.join("rsfx.exe"), exe_dir.join("rsfx-stub.exe")];
+    if let Some(up) = exe_dir.parent() {
+        candidates.push(up.join("rsfx.exe"));
     }
     for c in &candidates {
         if c.is_file() {
@@ -253,7 +269,14 @@ fn build(opts: &Options, started: Instant) -> Result<(), (i32, String)> {
     let config_path = absolute(config_path);
     let dir_path = absolute(dir_path);
     let output_path = absolute(output_path);
-    let stub_path = find_stub(opts.stub.as_deref()).map_err(|e| fail(EXIT_INVALID_INPUT, e))?;
+    if opts.stub.is_some() && opts.gui {
+        return Err(fail(
+            EXIT_INVALID_INPUT,
+            "--stub and --gui cannot be combined".to_string(),
+        ));
+    }
+    let stub_path =
+        find_stub(opts.stub.as_deref(), opts.gui).map_err(|e| fail(EXIT_INVALID_INPUT, e))?;
     validate_stub(&stub_path).map_err(|e| fail(EXIT_INVALID_INPUT, e))?;
 
     let config_text = fs::read_to_string(&config_path)
@@ -387,6 +410,10 @@ fn build(opts: &Options, started: Instant) -> Result<(), (i32, String)> {
         );
         println!("  entry program: {entry}");
         println!("  launch mode:   {mode}");
+        println!(
+            "  stub:          {}",
+            stub_path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+        );
         println!("  encryption:    {crypto_note}");
         println!(
             "  sizes:         files raw {}, packed {}, exe {}",

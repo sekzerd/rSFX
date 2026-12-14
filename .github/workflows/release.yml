@@ -45,6 +45,7 @@ jobs:
 
           Copy-Item "target/release/rsfx-tool.exe" $stageDir
           Copy-Item "target/release/rsfx.exe" $stageDir
+          Copy-Item "target/release/rsfx-gui.exe" $stageDir
           Copy-Item "README.md" $stageDir
           Copy-Item "README-zh.md" $stageDir
           Copy-Item "config.example.ini" $stageDir
@@ -80,7 +81,8 @@ jobs:
           ### Contents of the archive
 
           - `rsfx-tool.exe` - packer CLI
-          - `rsfx.exe` - self-extracting stub (must sit next to `rsfx-tool.exe` or be passed via `--stub`)
+          - `rsfx.exe` - console-subsystem self-extracting stub (hides its console window by default)
+          - `rsfx-gui.exe` - Windows/GUI-subsystem self-extracting stub (no console window is ever created; select with `rsfx-tool --gui`)
           - `README.md` / `README-zh.md` - usage manual
           - `config.example.ini` - example configuration
 

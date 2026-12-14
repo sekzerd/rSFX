@@ -21,12 +21,21 @@ rsfx stub 可执行文件末尾，生成本身的单文件自解压程序。运�
 
 仅支持 Windows x64（stub 与 runtime 加载器只处理 PE32+ x64 EXE）。
 
+同一份运行时编译出两个 stub 可执行文件：
+
+| Stub | 子系统 | 命令行黑框 |
+| --- | --- | --- |
+| `rsfx.exe` | `CONSOLE` | 控制台归本进程所有时默认隐藏窗口；与终端共享的控制台永不隐藏。完整支持 CLI 与交互式密码输入。 |
+| `rsfx-gui.exe` | `WINDOWS`（GUI） | 系统完全不会为它分配控制台——没有黑框、连 `main` 之前的闪烁都没有。用 `rsfx-tool --gui` 选用。 |
+
+两种 stub 打出的包格式、启动语义完全一致。
+
 ## 组件
 
 | 组件 | 作用 | 产物 |
 | --- | --- | --- |
 | `crates/rsfx-tool` | 打包器（命令行）：目录 → 归档 → 压缩 → 可选加密 → 拼到 stub 末尾 | `target/release/rsfx-tool.exe` |
-| `crates/rsfx-stub` | 自解压 stub：读自身尾部、解密/解压、静态解包或内存映射引导 | `target/release/rsfx.exe` |
+| `crates/rsfx-stub` | 自解压 stub 库 + 两个二进制：控制台 stub 与 GUI 子系统 stub | `target/release/rsfx.exe`、`target/release/rsfx-gui.exe` |
 | `crates/rsfx-common` | 容器格式、INI 配置解析、归档打包/解包、AES-GCM/PBKDF2、CRC32 | 库 |
 
 第三方 crate：`flate2`（miniz_oxide，纯 Rust DEFLATE）、`aes-gcm`、`pbkdf2`、`sha2`、`getrandom`、
@@ -40,8 +49,9 @@ cd E:\Code\RS\rSFX
 cargo build --release
 ```
 
-产物在 `target/release/`：`rsfx-tool.exe`（打包器）和 `rsfx.exe`（stub，打包时会自动在
-`rsfx-tool.exe` 同目录查找，也可 `--stub` 或环境变量 `RSFX_STUB` 指定）。
+产物在 `target/release/`：`rsfx-tool.exe`（打包器）、`rsfx.exe`（控制台 stub）和
+`rsfx-gui.exe`（Windows/GUI 子系统 stub，打包时会在 `rsfx-tool.exe` 同目录查找，也可
+`--stub` 或环境变量 `RSFX_STUB` 指定）。
 
 ## 打包
 
@@ -61,6 +71,7 @@ rsfx-tool -c config.ini -dir ./payload -o test.exe
 | `-dir, --dir, -d <path>` | 要打包的目录（递归，保留相对路径；也可为单个文件） |
 | `-o, --output <exe>` | 输出自解压可执行文件（覆盖） |
 | `--stub <exe>` | 指定 rsfx stub（默认：`RSFX_STUB` → 同目录 `rsfx.exe`） |
+| `--gui` | 使用 Windows/GUI 子系统 stub `rsfx-gui.exe`（位于 `rsfx-tool.exe` 同目录）；不能与 `--stub` 同时使用 |
 | `-p, --password <pw>` | 覆盖配置里的 `[crypto] password` |
 | `--prompt` | 覆盖为 `prompt=true`（密码不写入包内） |
 | `--mode <runtime\|staticfile>` | 覆盖 `[app] mode` |
@@ -151,6 +162,24 @@ runtime 模式 argv[0] 为 entry 相对名（如 `app.exe`）。
 - 隐藏后控制台仍然存在：stub 与内存模式 payload 的 stdout/stderr 只是不可见；staticfile 模式
   的子进程继承这个隐藏控制台（GUI payload 本身不需要控制台）。
 
+### rsfx-gui.exe（Windows/GUI 子系统）
+
+用 `rsfx-tool --gui` 打包会改用 `rsfx-gui.exe` 作为前缀 stub。它以 `/SUBSYSTEM:WINDOWS`
+链接，Windows 完全不会为它分配控制台——没有窗口可隐藏，`main` 执行前也不会闪烁。
+
+- 标准输入输出：从终端启动时附着到父控制台并保留已有的重定向/管道句柄，CLI 输出、`--help`/
+  `--version` 和管道照常可用；没有终端时把无效的 std 句柄绑到 NUL，输出被静默丢弃且 Rust stdio
+  不会失败。
+- 错误与密码：没有可见控制台时，致命错误用原生消息框提示（自动化场景可设
+  `RSFX_NO_MESSAGEBOX=1` 抑制弹窗、改把消息写到 stderr）。prompt 模式的包在没有终端时需要用
+  `-p <password>` 或 `RSFX_PASSWORD`。
+- `console = true` / `--console` 会调用 `AllocConsole` 并重绑 stdio，给 payload 一个真实的
+  控制台窗口（适合双击启动的控制台 payload）。默认 `console = false` 时：runtime 模式 payload
+  输出被丢弃；staticfile 模式下的控制台子进程以 `CREATE_NO_WINDOW` 启动，不会弹黑框（GUI payload
+  照常显示自己的窗口）。
+- 用 `rsfx-gui.exe` 打出的包其它方面完全相同（同样的 blob、`mode=runtime`/`mode=staticfile`、
+  加密、CRC32、退出码）。
+
 ### staticfile 模式
 
 1. 在 `%TEMP%` 下创建唯一目录 `rSFX-<8hex>`；
@@ -207,7 +236,8 @@ bash tests/e2e.sh
 `tests/e2e.sh` 会用 `rustc` 现场编译 `tests/fixture.rs` 作为 payload，覆盖：staticfile/runtime
 两种模式、参数转发、Unicode 文件名、线程与 TLS、内嵌密码与运行时密码（`-p`/环境变量/stdin）、
 篡改与截断检测、退出码透传、`--keep`、`.bat` 入口、命令行窗口选项（`console = true`、
-`--console`、`--no-console`）、以及 tool 的各种拒绝路径（共 52 项断言）。
+`--console`、`--no-console`）、GUI 子系统 stub（`rsfx-gui.exe` 子系统校验、`--gui` 打包、
+runtime/staticfile/加密运行）、以及 tool 的各种拒绝路径（共 72 项断言）。
 
 ## 目录结构
 
@@ -220,6 +250,6 @@ rSFX/
 ├── crates/
 │   ├── rsfx-common/src/{lib,format,config,crypto,archive}.rs
 │   ├── rsfx-tool/src/main.rs
-│   └── rsfx-stub/src/{main,pe,win}.rs
+│   └── rsfx-stub/src/{lib,main,gui,pe,win}.rs
 └── tests/{fixture.rs,e2e.sh}
 ```

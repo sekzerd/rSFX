@@ -230,6 +230,59 @@ check_exit 1 $? "tool rejects prompt=true without password"
 "$STUB" -q > out-stub.txt 2>&1
 check_exit 1 $? "bare stub is not a package"
 
+# --------------------------------------------------- 10. rsfx-gui.exe (GUI subsystem)
+GUI_STUB="$ROOT/target/release/rsfx-gui.exe"
+if [ -f "$GUI_STUB" ]; then
+  python - "$ROOT_NATIVE/target/release/rsfx.exe" "$ROOT_NATIVE/target/release/rsfx-gui.exe" <<'PY' > out-subsys.txt
+import struct, sys
+for n in sys.argv[1:]:
+    d = open(n, "rb").read()
+    pe = struct.unpack_from("<I", d, 0x3c)[0]
+    print(n.replace("\\", "/").split("/")[-1], struct.unpack_from("<H", d, pe + 24 + 68)[0])
+PY
+  check_contains out-subsys.txt "rsfx.exe 3" "rsfx.exe is a console-subsystem image"
+  check_contains out-subsys.txt "rsfx-gui.exe 2" "rsfx-gui.exe is a Windows/GUI-subsystem image"
+
+  "$TOOL" --gui -c cfg-runtime.ini -dir "./payload dir" -o gui-runtime.exe > tool-gui-rt.log 2>&1
+  check_exit 0 $? "tool builds runtime package with --gui"
+  check_contains tool-gui-rt.log "rsfx-gui.exe" "tool reports the GUI stub"
+  RSFX_NO_MESSAGEBOX=1 ./gui-runtime.exe foo "bar baz" > out-gui-rt.txt 2>&1
+  check_exit 0 $? "GUI runtime package exits 0"
+  check_contains out-gui-rt.txt "[fixture] hello" "GUI runtime: entry ran from memory"
+  check_contains out-gui-rt.txt '"quoted arg", "plain", "foo", "bar baz"' "GUI runtime: args forwarded"
+  check_contains out-gui-rt.txt "thread_sum=149985000" "GUI runtime: threads work"
+  rm -f fixture-ran.txt
+
+  "$TOOL" --gui -c cfg-static.ini -dir "./payload dir" -o gui-static.exe > tool-gui-sf.log 2>&1
+  check_exit 0 $? "tool builds staticfile package with --gui"
+  RSFX_NO_MESSAGEBOX=1 ./gui-static.exe > out-gui-sf.txt 2>&1
+  check_exit 0 $? "GUI staticfile package exits 0"
+  check_contains out-gui-sf.txt "[fixture] hello" "GUI staticfile: entry ran"
+  check_contains out-gui-sf.txt "unicode=你好 rSFX" "GUI staticfile: unicode path extracted"
+  check_contains out-gui-sf.txt "data.txt=true" "GUI staticfile: sibling file extracted"
+  if [ -f fixture-ran.txt ]; then bad "GUI staticfile: ran in temp dir and cleaned up"; else ok "GUI staticfile: ran in temp dir and cleaned up"; fi
+
+  "$TOOL" --gui -q -c cfg-prompt.ini -dir "./payload dir" -o gui-prompt.exe
+  check_exit 0 $? "tool builds prompt-password package with --gui"
+  RSFX_NO_MESSAGEBOX=1 ./gui-prompt.exe -p 'Prompt-Pass-42' > out-gui-p1.txt 2>&1
+  check_exit 0 $? "GUI prompt: right -p works"
+  RSFX_NO_MESSAGEBOX=1 ./gui-prompt.exe -p wrong > out-gui-p2.txt 2>&1
+  check_exit 1 $? "GUI prompt: wrong -p rejected"
+
+  python - <<'PY'
+d = bytearray(open("gui-runtime.exe", "rb").read())
+d[len(d) - 2000] ^= 0x80
+open("gui-tamper.exe", "wb").write(d)
+PY
+  RSFX_NO_MESSAGEBOX=1 ./gui-tamper.exe > out-gui-tamper.txt 2>&1
+  check_exit 4 $? "GUI stub: tampered package rejected"
+  check_contains out-gui-tamper.txt "rSFX:" "GUI stub: error reported on stderr"
+  "$TOOL" --gui --stub rsfx.exe -c cfg-static.ini -dir "./payload dir" -o gui-bad.exe > out-gui-bad.txt 2>&1
+  check_exit 1 $? "tool rejects --gui combined with --stub"
+else
+  bad "rsfx-gui.exe was not built"
+fi
+
 echo
 echo "passed: $PASS  failed: $FAIL"
 [ "$FAIL" = 0 ]

@@ -3,11 +3,147 @@
 use std::io::Write;
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 
+use windows_sys::Win32::Foundation::{GENERIC_READ, GENERIC_WRITE, HANDLE, INVALID_HANDLE_VALUE};
+use windows_sys::Win32::Storage::FileSystem::{
+    CreateFileW, GetFileType, FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_TYPE_UNKNOWN, OPEN_EXISTING,
+};
+use windows_sys::Win32::System::Console::{
+    AllocConsole, AttachConsole, GetStdHandle, SetConsoleOutputCP, SetStdHandle,
+    ATTACH_PARENT_PROCESS, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE,
+};
+
 /// True while the stub's own console window is hidden.
 static CONSOLE_HIDDEN: AtomicBool = AtomicBool::new(false);
 /// The window handle we actually hid (the console window itself, or the
 /// hosting terminal window for ConPTY pseudo consoles).
 static HIDDEN_HWND: AtomicIsize = AtomicIsize::new(0);
+/// True for the Windows/GUI-subsystem stub (`rsfx-gui.exe`).
+static GUI_MODE: AtomicBool = AtomicBool::new(false);
+/// Whether this process currently has a usable console (console stub: always;
+/// GUI stub: only when attached to a parent terminal or after --console /
+/// console = true allocated one).
+static HAS_CONSOLE: AtomicBool = AtomicBool::new(true);
+
+pub fn gui_mode() -> bool {
+    GUI_MODE.load(Ordering::SeqCst)
+}
+
+pub fn has_console() -> bool {
+    HAS_CONSOLE.load(Ordering::SeqCst)
+}
+
+/// True when this process has a console with a real top-level host window
+/// (attached terminal, own console or an allocated one).  A GUI-subsystem
+/// process launched from a headless console can be "attached" while
+/// `GetConsoleWindow()` is still null — that console is of no use to a user.
+pub fn has_visible_console() -> bool {
+    if !has_console() {
+        return false;
+    }
+    !unsafe { windows_sys::Win32::System::Console::GetConsoleWindow() }.is_null()
+}
+
+/// Message boxes can be suppressed for automation/CI with RSFX_NO_MESSAGEBOX=1.
+pub fn messagebox_enabled() -> bool {
+    std::env::var_os("RSFX_NO_MESSAGEBOX").is_none()
+}
+
+fn handle_is_valid(handle: HANDLE) -> bool {
+    if handle.is_null() || handle == INVALID_HANDLE_VALUE {
+        return false;
+    }
+    let ty = unsafe { GetFileType(handle) };
+    ty != FILE_TYPE_UNKNOWN
+}
+
+unsafe fn open_device(name: &str, access: u32) -> HANDLE {
+    let wide: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
+    CreateFileW(
+        wide.as_ptr(),
+        access,
+        FILE_SHARE_READ | FILE_SHARE_WRITE,
+        std::ptr::null(),
+        OPEN_EXISTING,
+        0,
+        std::ptr::null_mut(),
+    )
+}
+
+/// Initialises the GUI-subsystem stub: attaches to the parent terminal when
+/// launched from one (so CLI output / redirected handles still work), and
+/// otherwise points invalid std handles at NUL so Rust's `println!` never
+/// panics. Windows never created a console window for this process.
+pub fn enter_gui_mode() {
+    GUI_MODE.store(true, Ordering::SeqCst);
+    CONSOLE_HIDDEN.store(false, Ordering::SeqCst);
+    unsafe {
+        let attached = AttachConsole(ATTACH_PARENT_PROCESS) != 0;
+        if attached {
+            // Keep valid redirected/piped/file handles; bind the missing ones
+            // to the console we just attached to.
+            if !handle_is_valid(GetStdHandle(STD_OUTPUT_HANDLE)) {
+                SetStdHandle(
+                    STD_OUTPUT_HANDLE,
+                    open_device("CONOUT$", GENERIC_READ | GENERIC_WRITE),
+                );
+            }
+            if !handle_is_valid(GetStdHandle(STD_ERROR_HANDLE)) {
+                SetStdHandle(
+                    STD_ERROR_HANDLE,
+                    open_device("CONOUT$", GENERIC_READ | GENERIC_WRITE),
+                );
+            }
+            if !handle_is_valid(GetStdHandle(STD_INPUT_HANDLE)) {
+                SetStdHandle(
+                    STD_INPUT_HANDLE,
+                    open_device("CONIN$", GENERIC_READ | GENERIC_WRITE),
+                );
+            }
+        } else {
+            if !handle_is_valid(GetStdHandle(STD_OUTPUT_HANDLE)) {
+                SetStdHandle(STD_OUTPUT_HANDLE, open_device("NUL", GENERIC_WRITE));
+            }
+            if !handle_is_valid(GetStdHandle(STD_ERROR_HANDLE)) {
+                SetStdHandle(STD_ERROR_HANDLE, open_device("NUL", GENERIC_WRITE));
+            }
+            if !handle_is_valid(GetStdHandle(STD_INPUT_HANDLE)) {
+                SetStdHandle(STD_INPUT_HANDLE, open_device("NUL", GENERIC_READ));
+            }
+        }
+        HAS_CONSOLE.store(attached, Ordering::SeqCst);
+    }
+}
+
+/// Allocates a fresh console window for the GUI stub (used when the package
+/// asks for a visible console via `--console` / `console = true`) and binds
+/// stdin/stdout/stderr to it so an in-memory console payload can use it.
+pub fn alloc_console() {
+    use windows_sys::Win32::System::Console::{FreeConsole, GetConsoleWindow};
+    unsafe {
+        if GetConsoleWindow().is_null() {
+            // AllocConsole fails with ERROR_ACCESS_DENIED when the process is
+            // already attached to a console (e.g. a headless one inherited
+            // through CREATE_NO_WINDOW); detach from it first.
+            FreeConsole();
+            AllocConsole();
+        }
+        SetStdHandle(
+            STD_OUTPUT_HANDLE,
+            open_device("CONOUT$", GENERIC_READ | GENERIC_WRITE),
+        );
+        SetStdHandle(
+            STD_ERROR_HANDLE,
+            open_device("CONOUT$", GENERIC_READ | GENERIC_WRITE),
+        );
+        SetStdHandle(
+            STD_INPUT_HANDLE,
+            open_device("CONIN$", GENERIC_READ | GENERIC_WRITE),
+        );
+        SetConsoleOutputCP(65001);
+    }
+    CONSOLE_HIDDEN.store(false, Ordering::SeqCst);
+    HAS_CONSOLE.store(true, Ordering::SeqCst);
+}
 
 /// UTF-8 console output so non-ASCII paths/messages don't garble.
 pub fn set_console_utf8() {
