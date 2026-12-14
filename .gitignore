@@ -1,2 +1,4 @@
 /target
+/dist
 **/*.rsfx.tmp
+/release-notes.md

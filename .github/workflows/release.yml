@@ -1,0 +1,101 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version tag to name the package (not published as a release)'
+        required: true
+        default: 'v0.1.0'
+
+permissions:
+  contents: write
+
+jobs:
+  build-release:
+    name: Build Windows x64 release
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Build release binaries
+        run: cargo build --release --locked
+
+      - name: Run end-to-end tests
+        shell: bash
+        run: bash tests/e2e.sh
+
+      - name: Package release archive
+        id: package
+        shell: pwsh
+        run: |
+          $version = "${{ inputs.version || github.ref_name }}"
+          $pkgName = "rSFX-$version-win64"
+          $stageDir = "dist/$pkgName"
+          New-Item -ItemType Directory -Force -Path $stageDir | Out-Null
+
+          Copy-Item "target/release/rsfx-tool.exe" $stageDir
+          Copy-Item "target/release/rsfx.exe" $stageDir
+          Copy-Item "README.md" $stageDir
+          Copy-Item "README-zh.md" $stageDir
+          Copy-Item "config.example.ini" $stageDir
+
+          $archive = "dist/$pkgName.zip"
+          Compress-Archive -Path $stageDir -DestinationPath $archive -Force
+
+          Get-ChildItem -Recurse dist | Select-Object FullName, Length
+          "archive=$archive" >> $env:GITHUB_OUTPUT
+          "pkg_name=$pkgName" >> $env:GITHUB_OUTPUT
+          "version=$version" >> $env:GITHUB_OUTPUT
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.package.outputs.pkg_name }}
+          path: ${{ steps.package.outputs.archive }}
+          if-no-files-found: error
+
+      - name: Create GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARCHIVE: ${{ steps.package.outputs.archive }}
+          VERSION: ${{ github.ref_name }}
+        run: |
+          $notes = @'
+          ## rSFX __VERSION__ (Windows x64)
+
+          Single-file self-extracting / self-launching builder for Windows x64.
+
+          ### Contents of the archive
+
+          - `rsfx-tool.exe` - packer CLI
+          - `rsfx.exe` - self-extracting stub (must sit next to `rsfx-tool.exe` or be passed via `--stub`)
+          - `README.md` / `README-zh.md` - usage manual
+          - `config.example.ini` - example configuration
+
+          ### Quick start
+
+          ```
+          rsfx-tool -c config.ini -dir ./payload -o test.exe
+          ```
+
+          See README.md for config.ini keys, container format, runtime vs staticfile
+          modes, exit codes, and limitations.
+          '@
+          $notes = $notes.Replace('__VERSION__', $env:VERSION)
+          $notes | Out-File -FilePath release-notes.md -Encoding utf8
+          gh release create "$env:VERSION" "$env:ARCHIVE" "README.md" `
+            --title "rSFX $env:VERSION" `
+            --verify-tag `
+            --notes-file release-notes.md
