@@ -78,6 +78,7 @@ x64 EXE（不能是 DLL、脚本）；`prompt=true` 时必须提供密码；输�
 entry = app.exe          ; 入口程序，相对 payload 根目录，如 app.exe / bin/app.exe
 mode  = runtime          ; runtime | staticfile（默认 staticfile）
 args  =                  ; 追加给入口程序的参数（原始命令行文本）
+console = false          ; true = 保留/显示 stub 命令行窗口（默认隐藏）
 
 [crypto]
 password =               ; 留空 = 不加密；非空 = AES-256-GCM 加密
@@ -88,6 +89,8 @@ prompt   = false         ; true = 运行时提示密码（或 -p / RSFX_PASSWORD
   （`\"` `\\` `\n` 等转义）。未加引号的值支持行尾 ` # 注释` / ` ; 注释`。
 - 值以 `"` 开头时按带转义的引号字符串解析，例如 `args = "\"quoted arg\" plain"` 会在
   命令行里追加 `"quoted arg" plain`。
+- `console` 控制 stub 的命令行窗口：默认 `false` 隐藏，`true` 保留显示；详见 stub 运行时里的
+  "命令行窗口" 一节。
 - 未加密时包内容仍受 CRC32 完整性保护；加密时 GCM 标签同时认证密文。
 
 ## 容器格式
@@ -117,7 +120,7 @@ prompt   = false         ; true = 运行时提示密码（或 -p / RSFX_PASSWORD
 ## stub 运行时
 
 ```
-<package>.exe [-q] [--keep] [-p <pw>] [-- 转发参数...]
+<package>.exe [-q] [--keep] [-p <pw>] [--console] [-- 转发参数...]
 ```
 
 | 选项 | 作用 |
@@ -125,10 +128,28 @@ prompt   = false         ; true = 运行时提示密码（或 -p / RSFX_PASSWORD
 | `-q, --quiet, --silent` | 只打印错误 |
 | `--keep` | staticfile 模式成功退出后仍保留解包目录 |
 | `-p, --password <pw>` | prompt 模式包的解密密码（也可用 `RSFX_PASSWORD`，否则交互提示，最多 3 次） |
+| `--console` | 保留/显示命令行窗口（覆盖默认值与 `console = false`） |
+| `--no-console` | 强制隐藏命令行窗口（覆盖 `console = true`） |
 | `--` | 其后的参数原样转发给入口程序；不以 `-` 开头的未知参数也会转发 |
 
 入口命令行 = `<entry>` + `config.args` + 转发参数；staticfile 模式用真实路径作 argv[0]，
 runtime 模式 argv[0] 为 entry 相对名（如 `app.exe`）。
+
+### 命令行窗口
+
+默认情况下 stub 会隐藏自己的命令行黑框：
+
+- **从终端启动**（`cmd.exe`、PowerShell、Windows Terminal）：控制台属于该终端，**绝不隐藏**，
+  stub 的输出仍照常显示在终端里。
+- **控制台归本进程所有**（资源管理器双击、被 GUI 程序或其它启动器拉起）：启动后立即隐藏窗口。
+  经典 conhost 下直接隐藏控制台窗口本身；Windows 11 默认的 Windows Terminal（ConPTY）下，
+  伪控制台窗口的宿主终端窗口一旦建立关联就隐藏。隐藏操作不写磁盘，也不阻塞 payload 启动。
+- 命令行加 `--console`，或在 config.ini 的 `[app]` 里设 `console = true`，会保留/显示窗口——
+  适合双击运行且需要可见输出的交互式控制台 payload；`--no-console` 可覆盖包内的 `console = true`。
+- 窗口隐藏期间发生的致命错误（包损坏、密码错误、入口缺失）会弹出原生消息框提示，而不是随控制台
+  一起消失；prompt 模式的密码提示会重新显示命令行窗口以便输入密码。
+- 隐藏后控制台仍然存在：stub 与内存模式 payload 的 stdout/stderr 只是不可见；staticfile 模式
+  的子进程继承这个隐藏控制台（GUI payload 本身不需要控制台）。
 
 ### staticfile 模式
 
@@ -185,7 +206,8 @@ bash tests/e2e.sh
 
 `tests/e2e.sh` 会用 `rustc` 现场编译 `tests/fixture.rs` 作为 payload，覆盖：staticfile/runtime
 两种模式、参数转发、Unicode 文件名、线程与 TLS、内嵌密码与运行时密码（`-p`/环境变量/stdin）、
-篡改与截断检测、退出码透传、`--keep`、`.bat` 入口、以及 tool 的各种拒绝路径（共 46 项断言）。
+篡改与截断检测、退出码透传、`--keep`、`.bat` 入口、命令行窗口选项（`console = true`、
+`--console`、`--no-console`）、以及 tool 的各种拒绝路径（共 52 项断言）。
 
 ## 目录结构
 

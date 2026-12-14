@@ -88,6 +88,7 @@ output is written inside the payload directory it is excluded from the archive).
 entry = app.exe          ; entry program relative to the payload root (app.exe, bin/app.exe)
 mode  = runtime          ; runtime | staticfile (default: staticfile)
 args  =                  ; extra command-line arguments for the entry (raw text)
+console = false          ; true = keep the stub console window visible (default: hidden)
 
 [crypto]
 password =               ; empty = no encryption; non-empty = AES-256-GCM encryption
@@ -99,6 +100,8 @@ prompt   = false         ; true = prompt at run time (-p / RSFX_PASSWORD); not s
   Unquoted values accept trailing ` # comment` / ` ; comment`.
 - A value starting with `"` is parsed as a quoted string, so
   `args = "\"quoted arg\" plain"` appends `"quoted arg" plain` to the command line.
+- `console` controls the stub's console window: default `false` hides it, `true`
+  keeps it visible. See "Console window" under stub runtime.
 - Unencrypted packages are still protected by the CRC32 integrity check; with encryption
   the GCM tag authenticates the ciphertext.
 
@@ -133,7 +136,7 @@ check → parse archive and embedded config.
 ## Stub runtime
 
 ```
-<package>.exe [-q] [--keep] [-p <pw>] [-- forwarded args...]
+<package>.exe [-q] [--keep] [-p <pw>] [--console] [-- forwarded args...]
 ```
 
 | Option | Description |
@@ -141,11 +144,36 @@ check → parse archive and embedded config.
 | `-q, --quiet, --silent` | Print errors only |
 | `--keep` | Keep the extraction directory after a successful staticfile run |
 | `-p, --password <pw>` | Password for prompt-mode packages (or `RSFX_PASSWORD`; otherwise an interactive prompt, up to 3 tries) |
+| `--console` | Keep/show the console window (overrides the default and `console = false`) |
+| `--no-console` | Force the console window hidden (overrides `console = true`) |
 | `--` | Everything after it is forwarded verbatim to the entry; unknown args not starting with `-` are forwarded too |
 
 The entry command line is `<entry>` + `config.args` + forwarded args. Staticfile mode
 uses the real extracted path as argv[0]; runtime mode uses the relative entry name
 (e.g. `app.exe`).
+
+### Console window
+
+By default the stub hides its own console window (the "black box"):
+
+- **Started from a terminal** (`cmd.exe`, PowerShell, Windows Terminal): the console
+  belongs to that terminal, so it is **never hidden** — stub messages stay in your
+  terminal exactly as before.
+- **The package owns its console** (double-clicked from Explorer, started from a GUI
+  app or another launcher): the window is hidden immediately after startup. With
+  classic conhost the console window itself is hidden; under Windows Terminal (ConPTY,
+  the Windows 11 default) the hosting terminal window is hidden as soon as it is
+  linked to the pseudo console. Hiding does not delay payload launch and writes
+  nothing to disk.
+- `--console` on the command line, or `console = true` in `[app]`/config.ini, keeps the
+  window visible — use this for interactive console payloads that are started by
+  double-click. `--no-console` overrides a package built with `console = true`.
+- While hidden, fatal errors (corrupt package, wrong password, missing entry) are
+  reported with a native message box instead of vanishing with the console, and the
+  prompt-mode password prompt re-shows the console window so the password can be typed.
+- The hidden console still exists: stdout/stderr of the stub and of an in-memory
+  payload are simply invisible, and in staticfile mode the child process inherits the
+  hidden console (a GUI payload needs no console at all).
 
 ### staticfile mode
 
@@ -217,9 +245,10 @@ bash tests/e2e.sh
 
 `tests/e2e.sh` compiles `tests/fixture.rs` with `rustc` as the payload and covers:
 staticfile/runtime modes, argument forwarding, Unicode file names, threads and TLS,
-embedded and run-time passwords (`-p` / env / stdin), tampering and truncation detection,
+embedded and run-time passwords (`-p` / env / stdin), console window options
+(`console = true`, `--console`, `--no-console`), tampering and truncation detection,
 exit-code propagation, `--keep`, `.bat` entries, and the packer's rejection paths
-(46 assertions in total).
+(52 assertions in total).
 
 ## Layout
 

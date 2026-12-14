@@ -232,7 +232,7 @@ dependencies = [
 
 [[package]]
 name = "rsfx-common"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "aes-gcm",
  "flate2",
@@ -243,7 +243,7 @@ dependencies = [
 
 [[package]]
 name = "rsfx-stub"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "getrandom",
  "rsfx-common",
@@ -252,7 +252,7 @@ dependencies = [
 
 [[package]]
 name = "rsfx-tool"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "rsfx-common",
 ]

@@ -60,6 +60,9 @@ pub struct Config {
     pub args: String,
     pub password: String,
     pub prompt_password: bool,
+    /// `[app] console`: show the console window (default false = hidden when
+    /// the package owns its console window).
+    pub console: Option<bool>,
 }
 
 impl Config {
@@ -168,6 +171,9 @@ pub fn parse(text: &str) -> Result<Config, String> {
             ("app", "entry") => cfg.entry = parse_value(raw_value)?,
             ("app", "mode") => cfg.mode = Some(LaunchMode::parse(&parse_value(raw_value)?)?),
             ("app", "args") => cfg.args = parse_value(raw_value)?,
+            ("app", "console") | ("app", "show_console") => {
+                cfg.console = Some(parse_bool(&parse_value(raw_value)?)?)
+            }
             ("crypto", "password") => cfg.password = parse_value(raw_value)?,
             ("crypto", "prompt") | ("crypto", "prompt_password") => {
                 cfg.prompt_password = parse_bool(&parse_value(raw_value)?)?
@@ -194,6 +200,9 @@ impl Config {
         ));
         if !self.args.is_empty() {
             out.push_str(&format!("args={}\r\n", quote_value(&self.args)));
+        }
+        if let Some(console) = self.console {
+            out.push_str(&format!("console={console}\r\n"));
         }
         out.push_str("\r\n[crypto]\r\n");
         if !self.password.is_empty() {

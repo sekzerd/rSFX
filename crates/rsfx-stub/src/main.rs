@@ -42,6 +42,10 @@ Options:
   -q, --quiet, --silent   print errors only
   --keep                  keep the extraction directory (staticfile mode)
   -p, --password <pw>     decryption password for prompt-mode packages
+  --console               keep the console window visible (default: hidden when
+                          the package owns its console window, e.g. when started
+                          from Explorer; a terminal console is never hidden)
+  --no-console            force the console window hidden (overrides console=true)
   -h, --help              show this help
   -v, --version           show the version
 
@@ -53,6 +57,7 @@ struct Options {
     quiet: bool,
     keep: bool,
     password: Option<String>,
+    console: Option<bool>,
     forward: Vec<String>,
 }
 
@@ -63,10 +68,28 @@ enum Parsed {
 
 fn main() {
     win::set_console_utf8();
-    let code = match real_main() {
+    let opts = match parse_options() {
+        Ok(Parsed::Exit(code)) => std::process::exit(code),
+        Ok(Parsed::Run(o)) => o,
+        Err(message) => {
+            eprintln!("rSFX: {message}");
+            std::process::exit(EXIT_INVALID_INPUT);
+        }
+    };
+    // By default the stub hides its console window as soon as possible, but
+    // only if the console was created for us (double-click / GUI parent). A
+    // console shared with cmd.exe / a terminal is the user's and stays visible.
+    if opts.console != Some(true) && win::console_is_private() {
+        win::hide_console_window();
+    }
+    let code = match real_main(opts) {
         Ok(c) => c,
         Err(e) => {
-            eprintln!("rSFX: {}", e.message);
+            if win::console_hidden() {
+                win::message_box_error("rSFX", &e.message);
+            } else {
+                eprintln!("rSFX: {}", e.message);
+            }
             e.code
         }
     };
@@ -89,11 +112,7 @@ impl Failure {
     }
 }
 
-fn real_main() -> Result<i32, Failure> {
-    let opts = match parse_options().map_err(|m| Failure::new(EXIT_INVALID_INPUT, m))? {
-        Parsed::Exit(code) => return Ok(code),
-        Parsed::Run(o) => o,
-    };
+fn real_main(opts: Options) -> Result<i32, Failure> {
     let started = Instant::now();
     let self_path = std::env::current_exe()
         .map_err(|e| Failure::new(EXIT_INVALID_INPUT, format!("cannot locate this executable: {e}")))?;
@@ -144,6 +163,13 @@ fn real_main() -> Result<i32, Failure> {
     cfg.entry = entry;
     let mode = cfg.mode_or_default();
 
+    // Config `[app] console = true` (or --console) re-shows the window we hid
+    // at startup; neither can hide a console shared with the user's terminal.
+    let want_console = opts.console.unwrap_or(cfg.console.unwrap_or(false));
+    if want_console && win::console_hidden() {
+        win::show_console_window();
+    }
+
     if !opts.quiet {
         println!("rSFX {} (mode: {})", format::VERSION, mode);
         println!("  entry program: {}", cfg.entry);
@@ -167,6 +193,7 @@ fn parse_options() -> Result<Parsed, String> {
         quiet: false,
         keep: false,
         password: None,
+        console: None,
         forward: Vec::new(),
     };
     let mut i = 0usize;
@@ -190,6 +217,8 @@ fn parse_options() -> Result<Parsed, String> {
             }
             "-q" | "--quiet" | "--silent" => opts.quiet = true,
             "--keep" => opts.keep = true,
+            "--console" | "--show-console" => opts.console = Some(true),
+            "--no-console" | "--hide-console" => opts.console = Some(false),
             "-p" | "--password" => {
                 i += 1;
                 let pw = args
@@ -293,7 +322,12 @@ fn obtain_key(header: &BlobHeader, opts: &Options) -> Result<[u8; crypto::KEY_LE
     for attempt in 0..3 {
         let password = match known.take() {
             Some(p) => p,
-            None => win::prompt_password().map_err(|e| wrong_pw(&e))?,
+            None => {
+                if win::console_hidden() {
+                    win::show_console_window();
+                }
+                win::prompt_password().map_err(|e| wrong_pw(&e))?
+            }
         };
         let key = crypto::derive_key(&password, &header.salt, header.iterations);
         if crypto::key_check_matches(&key, &header.key_check) {

@@ -84,6 +84,25 @@ check_contains out-runtime.txt "data.txt=false" "runtime: payload files stay in 
 check_contains out-runtime.txt "exe=" "runtime: entry reached"
 rm -f fixture-ran.txt
 
+# --------------------------------------------------- 2b. console window options
+cat > cfg-console.ini <<'EOF'
+[app]
+entry = app.exe
+mode = runtime
+console = true
+EOF
+"$TOOL" -c cfg-console.ini -dir "./payload dir" -o console.exe > tool-console.log 2>&1
+check_exit 0 $? "tool accepts [app] console = true"
+./console.exe > out-console.txt 2>&1
+check_exit 0 $? "package with console=true runs"
+check_contains out-console.txt "[fixture] hello" "console=true: entry ran"
+./runtime.exe --console > out-console2.txt 2>&1
+check_exit 0 $? "--console flag accepted"
+if grep -qF -- '"--console"' out-console2.txt; then bad "--console must not be forwarded to the entry"; else ok "--console is consumed by the stub"; fi
+./runtime.exe --no-console > out-console3.txt 2>&1
+check_exit 0 $? "--no-console flag accepted"
+rm -f fixture-ran.txt
+
 # ------------------------------------------------- 3. encryption embedded
 cat > cfg-enc.ini <<'EOF'
 [app]
