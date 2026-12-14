@@ -80,11 +80,17 @@ rsfx-tool -c config.ini -dir ./payload -o test.exe
 | `-o, --output <exe>` | Output self-extracting executable (overwritten) |
 | `--stub <exe>` | rsfx stub to prepend (default: `RSFX_STUB` → sibling `rsfx.exe`) |
 | `--gui` | Use the Windows/GUI-subsystem stub `rsfx-gui.exe` (sibling of `rsfx-tool.exe`); cannot be combined with `--stub` |
+| `--icon <file.ico>` | Replace the output executable's icon with a Windows `.ico` file (all images in the file are embedded; PNG-compressed 256×256 entries work) |
 | `-p, --password <pw>` | Override `[crypto] password` from the config |
 | `--prompt` | Override to `prompt=true` (password not stored in the package) |
 | `--mode <runtime\|staticfile>` | Override `[app] mode` |
 | `-q, --quiet` | Print errors only |
 | `-h, --help` / `-v, --version` | Help / version |
+
+Custom icon: pass `--icon app.ico` to embed the icon into the produced executable.
+The stub's `RT_GROUP_ICON` / `RT_ICON` resources are rewritten before the payload is
+appended, so Explorer and shortcuts show the chosen icon for both the console and the
+GUI stub; the package format and runtime behaviour are unchanged.
 
 Pack-time validation: `entry` must be a safe relative path inside the payload and must
 exist; `runtime` mode requires the entry to be an x64 EXE (not a DLL or script);
@@ -281,7 +287,8 @@ embedded and run-time passwords (`-p` / env / stdin), console window options
 (`console = true`, `--console`, `--no-console`), the GUI-subsystem stub
 (`rsfx-gui.exe` subsystem check, `--gui` packaging, runtime/staticfile/encrypted runs),
 tampering and truncation detection, exit-code propagation, `--keep`, `.bat` entries,
-and the packer's rejection paths (72 assertions in total).
+custom icons (`--icon`: resource round-trip for BMP and PNG images, GUI stub, bad-ICO
+rejection), and the packer's other rejection paths (91 assertions in total).
 
 ## Layout
 
@@ -293,7 +300,7 @@ rSFX/
 ├── README.md / README-zh.md
 ├── crates/
 │   ├── rsfx-common/src/{lib,format,config,crypto,archive}.rs
-│   ├── rsfx-tool/src/main.rs
+│   ├── rsfx-tool/src/{main,icon}.rs
 │   └── rsfx-stub/src/{lib,main,gui,pe,win}.rs
 └── tests/{fixture.rs,e2e.sh}
 ```

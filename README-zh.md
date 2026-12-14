@@ -71,11 +71,16 @@ rsfx-tool -c config.ini -dir ./payload -o test.exe
 | `-o, --output <exe>` | 输出自解压可执行文件（覆盖） |
 | `--stub <exe>` | 指定 rsfx stub（默认：`RSFX_STUB` → 同目录 `rsfx.exe`） |
 | `--gui` | 使用 Windows/GUI 子系统 stub `rsfx-gui.exe`（位于 `rsfx-tool.exe` 同目录）；不能与 `--stub` 同时使用 |
+| `--icon <file.ico>` | 用给定的 Windows `.ico` 文件替换输出可执行文件的图标（文件内所有尺寸都会嵌入；支持 PNG 压缩的 256×256 图标） |
 | `-p, --password <pw>` | 覆盖配置里的 `[crypto] password` |
 | `--prompt` | 覆盖为 `prompt=true`（密码不写入包内） |
 | `--mode <runtime\|staticfile>` | 覆盖 `[app] mode` |
 | `-q, --quiet` | 只打印错误 |
 | `-h, --help` / `-v, --version` | 帮助 / 版本 |
+
+自定义图标：打包时加 `--icon app.ico`，会把图标写入输出可执行文件。工具在追加 payload 之前
+改写 stub 的 `RT_GROUP_ICON` / `RT_ICON` 资源，控制台 stub 和 GUI stub 打出的包都能在资源
+管理器与快捷方式中显示指定图标；包格式和运行行为不变。
 
 打包时校验：`entry` 必须是 payload 内的安全相对路径且文件存在；`runtime` 模式要求入口是
 x64 EXE（不能是 DLL、脚本）；`prompt=true` 时必须提供密码；输出与输入目录不能相同
@@ -236,7 +241,8 @@ bash tests/e2e.sh
 两种模式、参数转发、Unicode 文件名、线程与 TLS、内嵌密码与运行时密码（`-p`/环境变量/stdin）、
 篡改与截断检测、退出码透传、`--keep`、`.bat` 入口、命令行窗口选项（`console = true`、
 `--console`、`--no-console`）、GUI 子系统 stub（`rsfx-gui.exe` 子系统校验、`--gui` 打包、
-runtime/staticfile/加密运行）、以及 tool 的各种拒绝路径（共 72 项断言）。
+runtime/staticfile/加密运行）、自定义图标（`--icon`：BMP 与 PNG 图像资源回读、GUI stub、非法 ICO
+拒绝）、以及 tool 的各种拒绝路径（共 91 项断言）。
 
 ## 目录结构
 
@@ -248,7 +254,7 @@ rSFX/
 ├── README.md / README-zh.md
 ├── crates/
 │   ├── rsfx-common/src/{lib,format,config,crypto,archive}.rs
-│   ├── rsfx-tool/src/main.rs
+│   ├── rsfx-tool/src/{main,icon}.rs
 │   └── rsfx-stub/src/{lib,main,gui,pe,win}.rs
 └── tests/{fixture.rs,e2e.sh}
 ```

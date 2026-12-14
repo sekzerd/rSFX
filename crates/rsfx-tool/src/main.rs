@@ -11,6 +11,8 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Instant;
 
+mod icon;
+
 use rsfx_common::config::{self, LaunchMode};
 use rsfx_common::crypto;
 use rsfx_common::format::{
@@ -36,6 +38,9 @@ Options:
   --gui                  use the Windows/GUI-subsystem stub rsfx-gui.exe (next to
                          rsfx-tool.exe): no console window is ever created, same
                          package format and runtime behaviour
+  --icon <file.ico>      replace the output executable's icon with the given
+                         Windows .ico file (all sizes in the file are embedded;
+                         PNG-compressed 256x256 entries are supported)
   -p, --password <pw>    override [crypto] password from config.ini
   --prompt               override [crypto] prompt=true (do not store the password)
   --mode <runtime|staticfile>
@@ -51,6 +56,7 @@ struct Options {
     output: Option<PathBuf>,
     stub: Option<PathBuf>,
     gui: bool,
+    icon: Option<PathBuf>,
     password: Option<String>,
     prompt: bool,
     mode: Option<LaunchMode>,
@@ -88,6 +94,7 @@ fn parse_args() -> Result<Option<Options>, String> {
         output: None,
         stub: None,
         gui: false,
+        icon: None,
         password: None,
         prompt: false,
         mode: None,
@@ -118,6 +125,7 @@ fn parse_args() -> Result<Option<Options>, String> {
             "-dir" | "--dir" | "-d" => o.dir = Some(PathBuf::from(next(arg)?)),
             "-o" | "--output" => o.output = Some(PathBuf::from(next(arg)?)),
             "--stub" => o.stub = Some(PathBuf::from(next(arg)?)),
+            "--icon" => o.icon = Some(PathBuf::from(next(arg)?)),
             "-p" | "--password" => o.password = Some(next(arg)?),
             "--mode" => o.mode = Some(LaunchMode::parse(&next(arg)?)?),
             other => {
@@ -131,6 +139,8 @@ fn parse_args() -> Result<Option<Options>, String> {
                     o.output = Some(PathBuf::from(v));
                 } else if let Some(v) = other.strip_prefix("--stub=") {
                     o.stub = Some(PathBuf::from(v));
+                } else if let Some(v) = other.strip_prefix("--icon=") {
+                    o.icon = Some(PathBuf::from(v));
                 } else if let Some(v) = other.strip_prefix("--mode=") {
                     o.mode = Some(LaunchMode::parse(v)?);
                 } else {
@@ -307,6 +317,27 @@ fn build(opts: &Options, started: Instant) -> Result<(), (i32, String)> {
         ));
     }
 
+    // Load and validate the icon up front so a bad icon fails before packing.
+    let icon_images = match &opts.icon {
+        Some(path) => {
+            let p = absolute(path);
+            let data = fs::read(&p).map_err(|e| {
+                fail(
+                    EXIT_INVALID_INPUT,
+                    format!("cannot read icon {}: {e}", clean_path(&p)),
+                )
+            })?;
+            let images = icon::parse_ico(&data).map_err(|e| {
+                fail(
+                    EXIT_INVALID_INPUT,
+                    format!("invalid icon {}: {e}", clean_path(&p)),
+                )
+            })?;
+            Some((p, images))
+        }
+        None => None,
+    };
+
     if output_path == dir_path {
         return Err(fail(
             EXIT_INVALID_INPUT,
@@ -366,8 +397,16 @@ fn build(opts: &Options, started: Instant) -> Result<(), (i32, String)> {
         embedded_password,
     };
 
-    let stub_data = fs::read(&stub_path)
+    let mut stub_data = fs::read(&stub_path)
         .map_err(|e| fail(EXIT_UNPACK_FAILED, format!("cannot read stub {}: {e}", stub_path.display())))?;
+    if let Some((icon_path, images)) = &icon_images {
+        stub_data = icon::apply_icon(&stub_data, images).map_err(|e| {
+            fail(
+                EXIT_UNPACK_FAILED,
+                format!("cannot set icon from {}: {e}", clean_path(icon_path)),
+            )
+        })?;
+    }
     let blob = header.encode();
     let blob_len = (blob.len() + stored.len()) as u64;
     let trailer = Trailer {
@@ -415,6 +454,17 @@ fn build(opts: &Options, started: Instant) -> Result<(), (i32, String)> {
             stub_path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
         );
         println!("  encryption:    {crypto_note}");
+        if let Some((icon_path, images)) = &icon_images {
+            let name = icon_path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            println!(
+                "  icon:          {name} ({} image{})",
+                images.len(),
+                if images.len() == 1 { "" } else { "s" }
+            );
+        }
         println!(
             "  sizes:         files raw {}, packed {}, exe {}",
             human_size(raw.len() as u64),

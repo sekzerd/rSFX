@@ -255,6 +255,7 @@ name = "rsfx-tool"
 version = "0.1.2"
 dependencies = [
  "rsfx-common",
+ "windows-sys",
 ]
 
 [[package]]

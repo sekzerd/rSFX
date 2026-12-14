@@ -283,6 +283,111 @@ else
   bad "rsfx-gui.exe was not built"
 fi
 
+# ------------------------------------------------------- 11. custom icon
+python - <<'PY'
+import struct, zlib
+
+def bmp_icon(w, h, rgba):
+    px = bytes(rgba) * (w * h)
+    and_row = ((w + 31) // 32) * 4
+    andmask = b"\x00" * (and_row * h)
+    hdr = struct.pack("<IiiHHIIiiII", 40, w, h * 2, 1, 32, 0, len(px) + len(andmask), 0, 0, 0, 0)
+    return hdr + px + andmask
+
+def png_icon(w, h, rgba):
+    raw = b"".join(b"\x00" + bytes(rgba) * w for _ in range(h))
+    def chunk(t, d):
+        return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xffffffff)
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
+
+imgs = [
+    (16, 16, bmp_icon(16, 16, (220, 40, 40, 255))),
+    (32, 32, bmp_icon(32, 32, (40, 200, 80, 255))),
+    (0, 0, png_icon(256, 256, (40, 80, 220, 255))),   # 0 == 256x256, PNG-compressed
+]
+out = struct.pack("<HHH", 0, 1, len(imgs))
+off = 6 + 16 * len(imgs)
+for w, h, blob in imgs:
+    out += struct.pack("<BBBBHHII", w, h, 0, 0, 1, 32, len(blob), off)
+    off += len(blob)
+out += b"".join(b for _, _, b in imgs)
+open("test.ico", "wb").write(out)
+PY
+"$TOOL" -c cfg-runtime.ini -dir "./payload dir" -o icon-runtime.exe --icon test.ico > tool-icon.log 2>&1
+check_exit 0 $? "tool builds package with --icon"
+check_contains tool-icon.log "test.ico (3 images)" "tool reports the embedded icon"
+./icon-runtime.exe > out-icon.txt 2>&1
+check_exit 0 $? "package with custom icon runs"
+check_contains out-icon.txt "[fixture] hello" "icon: runtime entry ran"
+
+"$TOOL" --gui -c cfg-runtime.ini -dir "./payload dir" -o icon-gui.exe --icon=test.ico -q
+check_exit 0 $? "tool builds GUI package with --icon="
+RSFX_NO_MESSAGEBOX=1 ./icon-gui.exe > out-icon-gui.txt 2>&1
+check_exit 0 $? "GUI package with custom icon runs"
+check_contains out-icon-gui.txt "[fixture] hello" "icon: GUI stub entry ran"
+
+python - <<'PY' > out-icon-res.txt
+import ctypes, os, struct
+k32 = ctypes.windll.kernel32
+k32.LoadLibraryExW.restype = ctypes.c_void_p
+k32.LoadLibraryExW.argtypes = [ctypes.c_wchar_p, ctypes.c_void_p, ctypes.c_uint]
+k32.FindResourceW.restype = ctypes.c_void_p
+k32.FindResourceW.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p]
+k32.LoadResource.restype = ctypes.c_void_p
+k32.LoadResource.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+k32.SizeofResource.restype = ctypes.c_uint
+k32.SizeofResource.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+k32.FreeLibrary.argtypes = [ctypes.c_void_p]
+
+ico = open("test.ico", "rb").read()
+_, _, count = struct.unpack_from("<HHH", ico, 0)
+imgs = []
+for i in range(count):
+    w, h, _, _, planes, bpp, size, offset = struct.unpack_from("<BBBBHHII", ico, 6 + 16 * i)
+    imgs.append(ico[offset:offset + size])
+
+def res(h, type_id, name_id):
+    r = k32.FindResourceW(h, ctypes.c_void_p(name_id), ctypes.c_void_p(type_id))
+    if not r:
+        return None
+    p = k32.LoadResource(h, ctypes.c_void_p(r))
+    return ctypes.string_at(p, k32.SizeofResource(h, ctypes.c_void_p(r)))
+
+for exe in ["icon-runtime.exe", "icon-gui.exe"]:
+    h = k32.LoadLibraryExW(os.path.abspath(exe), None, 2)  # LOAD_LIBRARY_AS_DATAFILE
+    if not h:
+        print(exe, "load=fail")
+        continue
+    group = res(h, 14, 1)
+    if group:
+        _, _, n = struct.unpack_from("<HHH", group, 0)
+        ids = [struct.unpack_from("<H", group, 6 + 14 * i + 12)[0] for i in range(n)]
+        print(exe, "group count=%d ids=%s" % (n, ",".join(map(str, ids))))
+    else:
+        print(exe, "group missing")
+    for i, blob in enumerate(imgs, 1):
+        data = res(h, 3, i)
+        print(exe, "icon%d %s" % (i, "match" if data == blob else "mismatch"))
+    print(exe, "shell_icons=%d" % ctypes.windll.shell32.ExtractIconExW(os.path.abspath(exe), -1, None, None, 0))
+    k32.FreeLibrary(ctypes.c_void_p(h))
+PY
+check_contains out-icon-res.txt "icon-runtime.exe group count=3 ids=1,2,3" "icon: runtime exe has the icon group"
+check_contains out-icon-res.txt "icon-runtime.exe icon1 match" "icon: 16x16 image embedded"
+check_contains out-icon-res.txt "icon-runtime.exe icon2 match" "icon: 32x32 image embedded"
+check_contains out-icon-res.txt "icon-runtime.exe icon3 match" "icon: PNG 256x256 image embedded"
+check_contains out-icon-res.txt "icon-runtime.exe shell_icons=1" "icon: Explorer sees one icon group"
+check_contains out-icon-res.txt "icon-gui.exe group count=3 ids=1,2,3" "icon: GUI exe has the icon group"
+check_contains out-icon-res.txt "icon-gui.exe icon3 match" "icon: GUI PNG image embedded"
+
+"$TOOL" -c cfg-runtime.ini -dir "./payload dir" -o bad-icon.exe --icon cfg-runtime.ini > out-badicon.txt 2>&1
+check_exit 1 $? "tool rejects a non-ICO --icon file"
+check_contains out-badicon.txt "invalid icon" "non-ICO error reported"
+if [ -f bad-icon.exe ]; then bad "failed --icon run must not leave an output exe"; else ok "failed --icon run leaves no output exe"; fi
+"$TOOL" -c cfg-runtime.ini -dir "./payload dir" -o bad-icon.exe --icon missing.ico > out-badicon2.txt 2>&1
+check_exit 1 $? "tool rejects a missing --icon file"
+check_contains out-badicon2.txt "cannot read icon" "missing icon error reported"
+
 echo
 echo "passed: $PASS  failed: $FAIL"
 [ "$FAIL" = 0 ]

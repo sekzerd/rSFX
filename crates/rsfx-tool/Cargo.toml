@@ -10,3 +10,11 @@ path = "src/main.rs"
 
 [dependencies]
 rsfx-common = { path = "../rsfx-common" }
+
+[dependencies.windows-sys]
+version = "0.59"
+features = [
+    "Win32_Foundation",
+    "Win32_System_LibraryLoader",
+    "Win32_UI_WindowsAndMessaging",
+]
