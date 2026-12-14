@@ -1,0 +1,12 @@
+[package]
+name = "rsfx-tool"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "rsfx-tool"
+path = "src/main.rs"
+
+[dependencies]
+rsfx-common = { path = "../rsfx-common" }

@@ -1,0 +1,3 @@
+[target.x86_64-pc-windows-msvc]
+# Static CRT: the produced rsfx-stub / packages must not need VCRUNTIME140.dll.
+rustflags = ["-C", "target-feature=+crt-static"]
